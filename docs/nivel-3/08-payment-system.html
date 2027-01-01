@@ -1,0 +1,805 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sistema de pagamentos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+/* Layout: família visual da série, acento marrom do grupo "Estudos de caso" (exemplos 25, 33–36, 41).
+   Checkout ao vivo no topo (estratégia de retry, falhas do provedor, livro-razão, conciliação); depois arquitetura → estados → partidas dobradas → centavos → timeout e idempotência → webhooks → conciliação → carteira → saga → peças → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
+:root {
+  --bg: #F5F2EE;
+  --surface: #FFFFFF;
+  --fg: #221A14;
+  --muted: #67584B;
+  --line: #E0D7CE;
+  --accent: #8F4A1A;
+  --accent-soft: #F3E3D6;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #EFE9E2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+    --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14110E; --surface: #1B1713; --fg: #EDE6DF; --muted: #A99A8C; --line: #362D25;
+  --accent: #D08B57; --accent-soft: #33241A; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #17130F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+input[type="text"] { font: 500 0.88rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); min-width: 0; flex: 1 1 260px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; }
+.params label { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.params label b { font-family: var(--font-mono); color: var(--fg); }
+.links { max-height: 15em; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.links table td, .links table th { padding: 5px 10px; font-size: 0.8rem; }
+.links td.u { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); overflow-wrap: anywhere; white-space: normal; }
+.links td.c { font-family: var(--font-mono); font-weight: 600; }
+.links tr.dup td { background: var(--warn-soft); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.num td { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 860px) { .panes { grid-template-columns: minmax(0, 1fr); } }
+.pane { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pane h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pane h3 span { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.lines { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.72rem; display: flex; flex-direction: column; gap: 2px; max-height: 15em; overflow-y: auto; }
+.lines li { padding: 2px 6px; border-radius: 5px; background: var(--bg); overflow-wrap: anywhere; }
+.lines li.lost { color: var(--bad); }
+.lines li.ok { color: var(--ok); }
+.lines li.dup { background: var(--bad-soft); }
+.lines li.muted { color: var(--muted); }
+.st { font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; padding: 0 7px; border-radius: 999px; }
+.st.APROVADO { background: var(--ok-soft); color: var(--ok); }
+.st.RECUSADO { background: var(--bad-soft); color: var(--bad); }
+.st.DESCONHECIDO { background: var(--warn-soft); color: var(--warn); }
+.st.ESTORNADO { background: var(--bg); color: var(--muted); }
+.bal { font-family: var(--font-mono); font-size: 0.74rem; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
+.bal b { text-align: right; }
+.bal .sum { border-top: 1px solid var(--line); padding-top: 3px; font-weight: 600; }
+.n.bad { color: var(--bad); }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../nivel-1/01-state-machine.html">01 Máquina de estados e ACL de status por banco</a>
+    <a href="../nivel-1/02-idempotency.html">02 Idempotência e resultado desconhecido</a>
+    <a href="../nivel-1/03-webhooks.html">03 Webhooks confiáveis: entrada e saída</a>
+    <a href="../nivel-2/04-return-files.html">04 Ingestão idempotente de arquivos de retorno</a>
+    <a href="../nivel-2/05-reconciliation.html">05 Reconciliação, liquidação D+1 e livro pendente × efetivado</a>
+    <a href="../nivel-2/06-consent.html">06 Gestão de consentimento (Open Finance)</a>
+    <a href="07-cells.html">07 Cell-based architecture com hot connector e retry storm</a>
+    <a href="08-payment-system.html" aria-current="page">08 Sistema de pagamentos</a>
+    <a href="09-order-matching-engine.html">09 Motor de ordens de bolsa</a>
+  </nav>
+  <span class="eyebrow">08 · Nível 3 · Em escala</span>
+  <h1>Sistema de pagamentos</h1>
+  <p class="lede">Num pagamento, o erro mais caro não é cair: é cobrar duas vezes, ou cobrar e dizer ao cliente que não cobrou. O cartão é debitado do lado do <strong>provedor</strong>, e a resposta pode se perder no caminho. Este estudo de caso monta as defesas uma a uma: um <strong>livro-razão com partidas dobradas</strong> que nunca é editado, dinheiro em centavos inteiros, <strong>chave de idempotência</strong> do clique até o provedor, o estado "desconhecido" resolvido por consulta, webhooks que chegam duplicados e fora de ordem, e a <strong>conciliação</strong> diária que prova que tudo bateu.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um checkout, ao vivo</h2>
+  <p>Escolha como o serviço reage a um timeout e que falha o provedor vai ter. Cada pagamento é de R$ 120,00. À direita, o que o provedor cobrou de verdade; embaixo, o livro-razão e a conciliação.</p>
+  <div class="sim">
+    <div class="params">
+      <div><label for="strat">quando a resposta não chega</label>
+        <select id="strat">
+          <option value="fail">timeout = falha</option>
+          <option value="nokey">tenta de novo, sem chave</option>
+          <option value="key" selected>tenta de novo, com chave de idempotência</option>
+          <option value="query">consulta o provedor e só então tenta (com chave)</option>
+        </select></div>
+      <div><label for="fault">o que acontece no provedor</label>
+        <select id="fault">
+          <option value="none">tudo certo</option>
+          <option value="lost1" selected>cobra, mas a 1ª resposta se perde</option>
+          <option value="lostall">cobra, e as 3 respostas se perdem</option>
+          <option value="decline2">cobra, a resposta se perde e a 2ª tentativa é recusada</option>
+          <option value="decline">recusa o cartão</option>
+        </select></div>
+    </div>
+    <div class="row">
+      <button type="button" class="solid" id="pay">Pagar R$ 120,00</button>
+      <button type="button" id="dbl" aria-pressed="false">Cliente clica duas vezes</button>
+      <button type="button" id="refund">Estornar o último aprovado</button>
+      <button type="button" id="recon">Rodar a conciliação</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Pague com "tenta de novo, sem chave" e "a 1ª resposta se perde", e veja o que o provedor cobrou.</div>
+    <div class="panes">
+      <div class="pane"><h3>O que aconteceu <span id="lastId">—</span></h3><ul class="lines" id="trace"></ul></div>
+      <div class="pane"><h3>Cobranças no provedor <span>a verdade</span></h3><ul class="lines" id="charges"></ul></div>
+      <div class="pane"><h3>Pagamentos no nosso serviço <span>estado</span></h3><ul class="lines" id="payments"></ul></div>
+      <div class="pane"><h3>Livro-razão <span>só cresce</span></h3><ul class="lines" id="journal"></ul><div class="bal" id="balances"></div></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">cobrado no provedor</span><span class="n" id="sC">R$ 0,00</span></div>
+      <div class="stat"><span class="l">pedidos cobrados 2× ou mais</span><span class="n" id="sD">0</span></div>
+      <div class="stat"><span class="l">registrado no nosso livro</span><span class="n" id="sL">R$ 0,00</span></div>
+      <div class="stat"><span class="l">divergências (conciliação)</span><span class="n" id="sR">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) "sem chave" + "a 1ª resposta se perde": duas cobranças para um pedido. (2) A mesma falha com chave: uma cobrança só. (3) "timeout = falha" + "a 1ª resposta se perde": o cliente foi cobrado e o pedido aparece como recusado; rode a conciliação. (4) Ligue o duplo clique: com a chave nascida no app, o segundo envio devolve o mesmo pagamento. (5) "As 3 respostas se perdem" com chave e com consulta.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">Arquitetura</span>
+  <h2 id="arch-h">As peças de um pagamento</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 330" role="img" aria-label="O app gera a chave de idempotência e chama a API de pagamentos. A API consulta o registro de chaves, avança a máquina de estados, chama o provedor com a chave e grava no livro-razão e na outbox na mesma transação. O provedor cobra o cartão e manda webhooks de volta. A outbox avisa o serviço de pedidos. Todo dia, a conciliação compara o livro com o extrato do provedor.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<rect class="sbox-soft" x="20" y="40" width="130" height="64" rx="10"/><text class="t-title" x="85" y="64" text-anchor="middle">app / checkout</text><text class="t-small" x="85" y="82" text-anchor="middle">gera a chave</text><text class="t-mono" x="85" y="97" text-anchor="middle">chk-7f3a…</text>
+<line class="edge-acc" x1="150" y1="72" x2="218" y2="72" marker-end="url(#a2)"/><text class="t-mono" x="184" y="64" text-anchor="middle">POST</text>
+<rect class="sbox-acc" x="220" y="24" width="260" height="190" rx="12"/><text class="t-title" x="350" y="46" text-anchor="middle">API de pagamentos</text>
+<rect class="sbox" x="236" y="58" width="228" height="28" rx="6"/><text class="t-small" x="350" y="77" text-anchor="middle">registro de chaves (resposta guardada)</text>
+<rect class="sbox" x="236" y="94" width="228" height="28" rx="6"/><text class="t-small" x="350" y="113" text-anchor="middle">máquina de estados do pagamento</text>
+<rect class="sbox" x="236" y="130" width="228" height="64" rx="6"/><text class="t-small" x="350" y="150" text-anchor="middle">banco: livro-razão + outbox</text><text class="t-small" x="350" y="166" text-anchor="middle">na mesma transação</text><text class="t-mono" x="350" y="184" text-anchor="middle">Σ lançamentos = 0</text>
+<line class="edge-acc" x1="480" y1="72" x2="618" y2="72" marker-end="url(#a2)"/><text class="t-mono" x="549" y="64" text-anchor="middle">cobrar (chave)</text>
+<path class="edge-warn" d="M620 96 C 560 110, 540 110, 482 104" marker-end="url(#a3)"/><text class="t-small" x="551" y="122" text-anchor="middle">resposta pode se perder</text>
+<rect class="sbox" x="620" y="40" width="160" height="80" rx="10"/><text class="t-title" x="700" y="64" text-anchor="middle">provedor</text><text class="t-small" x="700" y="82" text-anchor="middle">cobra o cartão</text><text class="t-small" x="700" y="98" text-anchor="middle">idempotente por chave</text>
+<line class="edge" x1="780" y1="80" x2="838" y2="80" marker-end="url(#a1)"/><text class="t-small" x="842" y="76">bandeira</text><text class="t-small" x="842" y="92">e banco</text>
+<path class="edge" d="M700 120 C 700 170, 560 180, 482 176" marker-end="url(#a1)"/><text class="t-mono" x="600" y="196" text-anchor="middle">webhooks</text><text class="t-small" x="600" y="212" text-anchor="middle">duplicados, fora de ordem</text>
+<line class="edge" x1="350" y1="214" x2="350" y2="252" marker-end="url(#a1)"/>
+<rect class="sbox-soft" x="250" y="254" width="200" height="50" rx="8"/><text class="t-title" x="350" y="276" text-anchor="middle">pedidos, e-mail…</text><text class="t-small" x="350" y="293" text-anchor="middle">via outbox (ex. 14)</text>
+<rect class="sbox-soft" x="560" y="240" width="240" height="64" rx="8"/><text class="t-title" x="680" y="264" text-anchor="middle">conciliação diária</text><text class="t-small" x="680" y="282" text-anchor="middle">livro × extrato do provedor</text><text class="t-small" x="680" y="297" text-anchor="middle">cada divergência vira um caso</text>
+<path class="edge" d="M560 272 C 500 272, 480 210, 466 196" marker-end="url(#a1)"/><path class="edge" d="M700 240 C 720 200, 720 150, 712 122" marker-end="url(#a1)"/>
+</svg>
+    </div>
+    <figcaption>A chave de idempotência nasce no app, antes do primeiro envio, e vai até o provedor. A API guarda a resposta de cada chave, só avança o estado do pagamento por transições válidas e grava o livro-razão e a outbox na mesma transação. O provedor confirma por resposta síncrona e, depois, por webhook. A conciliação compara, todo dia, o que o livro diz com o que o provedor cobrou.</figcaption>
+  </figure>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 180" role="img" aria-label="Estados do pagamento: CRIADO vai para PENDENTE quando é enviado ao provedor. De PENDENTE vai para APROVADO, RECUSADO ou DESCONHECIDO em caso de timeout. DESCONHECIDO só vai para APROVADO ou RECUSADO depois de consultar o provedor. APROVADO pode ir para ESTORNADO.">
+<defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-soft" x="20" y="70" width="110" height="40" rx="8"/><text class="t-mono" x="75" y="95" text-anchor="middle">CRIADO</text>
+<line class="edge" x1="130" y1="90" x2="178" y2="90" marker-end="url(#b1)"/><text class="t-small" x="154" y="82" text-anchor="middle">envia</text>
+<rect class="sbox" x="180" y="70" width="120" height="40" rx="8"/><text class="t-mono" x="240" y="95" text-anchor="middle">PENDENTE</text>
+<path class="edge" d="M300 80 C 360 40, 400 30, 438 30" marker-end="url(#b1)"/><rect class="sbox" x="440" y="12" width="130" height="36" rx="8" style="stroke:var(--ok)"/><text class="t-mono" x="505" y="35" text-anchor="middle" style="fill:var(--ok)">APROVADO</text>
+<line class="edge" x1="300" y1="90" x2="438" y2="90" marker-end="url(#b1)"/><rect class="sbox" x="440" y="72" width="130" height="36" rx="8" style="stroke:var(--bad)"/><text class="t-mono" x="505" y="95" text-anchor="middle" style="fill:var(--bad)">RECUSADO</text>
+<path class="edge" d="M300 100 C 360 140, 400 150, 438 150" marker-end="url(#b1)"/><text class="t-small" x="350" y="160">timeout</text>
+<rect class="sbox" x="440" y="132" width="150" height="36" rx="8" style="stroke:var(--warn)"/><text class="t-mono" x="515" y="155" text-anchor="middle" style="fill:var(--warn)">DESCONHECIDO</text>
+<path class="edge" d="M590 142 C 640 120, 640 60, 572 36" marker-end="url(#b1)"/><path class="edge" d="M590 150 C 630 140, 620 100, 572 94" marker-end="url(#b1)"/><text class="t-small" x="636" y="100">consulta o provedor</text>
+<line class="edge" x1="570" y1="30" x2="728" y2="30" marker-end="url(#b1)"/><rect class="sbox-soft" x="730" y="12" width="140" height="36" rx="8"/><text class="t-mono" x="800" y="35" text-anchor="middle">ESTORNADO</text>
+<text class="t-small" x="650" y="22">estorno</text>
+</svg>
+    </div>
+    <figcaption>DESCONHECIDO é um estado de verdade, não um erro: o serviço não sabe se o cartão foi cobrado. Ele não pode virar RECUSADO por palpite. Sai dali só com uma resposta do provedor (uma nova tentativa com a mesma chave, ou uma consulta pela referência do pedido).</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="led-h">
+  <span class="eyebrow">Saída real do PaymentsDemo · Cenário 1</span>
+  <h2 id="led-h">Partidas dobradas: o dinheiro só muda de conta</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Ledger.java</span>
+<pre><span class="k">long</span> sum = 0;
+<span class="k">for</span> (Posting p : tx.postings()) sum += p.cents();
+<span class="hl"><span class="k">if</span> (sum != 0) <span class="k">throw new</span> IllegalArgumentException(<span class="k">"não fecha"</span>);</span>
+<span class="k">if</span> (byId.containsKey(tx.id())) <span class="k">return false</span>;  <span class="c">// id repetido</span>
+journal.add(tx);                                <span class="c">// só cresce</span>
+
+<span class="c">// estorno: transação nova, sinais trocados</span>
+<span class="k">for</span> (Posting p : orig.postings())
+    inv.add(<span class="k">new</span> Posting(p.account(), -p.cents()));</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 · uma venda de R$ 100,00 com taxa de 2,90% + R$ 0,39</span>
+<pre data-out>  venda: provedor:a-receber +R$ 96,71 · despesa:taxas +R$ 3,29 · loja:vendas −R$ 100,00
+  repasse D+30: banco:conta +R$ 96,71 · provedor:a-receber −R$ 96,71
+  estorno = transação nova com os sinais trocados; a venda original continua no livro
+  saldos: banco:conta R$ 96,71 · despesa:taxas R$ 0,00 · loja:vendas R$ 0,00 · provedor:a-receber −R$ 96,71
+  lançamento de +50,00 / −49,99: RECUSADO (transação erro:1 não fecha: soma R$ 0,01)
+  relançar "repasse:p1": ignorado (o id da transação já existe)
+  10.000 transações aleatórias + 1.429 estornos: soma de todos os saldos = R$ 0,00 · saldos em cache = soma do diário: sim</pre>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Saldo é consequência</h3><p>O saldo de uma conta é a soma dos seus lançamentos. Pode ser guardado em cache, mas a fonte da verdade é o diário, que só cresce, como no event sourcing (<a href="https://flaviolovatti.github.io/system-design-learning/messaging/16-cqrs-event-sourcing.html">CQRS e event sourcing (system-design-learning, 16)</a>). Auditoria é ler o livro.</p></div>
+    <div class="note"><h3>Erro que se denuncia</h3><p>Uma transação que não fecha é recusada na entrada. E a soma de todos os saldos tem que ser zero: se não for, há um bug, e ele aparece no mesmo instante, não no fim do mês.</p></div>
+    <div class="note"><h3>Nunca editar</h3><p>Corrigir é lançar o inverso. O registro errado continua no livro, com data e motivo, e qualquer saldo do passado pode ser recalculado.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="mo-h">
+  <span class="eyebrow">Saída real do PaymentsDemo · Cenário 2</span>
+  <h2 id="mo-h">Centavos inteiros, nunca double</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 2</span>
+<pre data-out>  0,1 somado 10 vezes em double: 0,99999999999999990 (== 1,0? não)
+  1 milhão de cobranças de R$ 0,10: double = 100000,0000013329 · long = R$ 100.000,00
+  taxa de 2,90% sobre R$ 19,99 em double: 0,57971000000000000 → arredondar para quanto?
+  em centavos: percent(1.999, 290 pb) = 58 centavos (regra explícita: meio para cima)
+  dividir R$ 100,00 em 3: ingênuo 3 × R$ 33,33 = R$ 99,99 (some 1 centavo) · maiores restos: R$ 33,34 + R$ 33,33 + R$ 33,33 = R$ 100,00</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Por que o double erra</h3><p>0,1 não tem representação exata em binário, como 1/3 não tem em decimal. Os erros são minúsculos, mas se acumulam e fazem duas somas que deveriam ser iguais diferirem no último dígito, o que basta para a conciliação falhar.</p></div>
+      <div class="note"><h3>A divisão precisa de regra</h3><p>Taxas, rateios e parcelas dividem dinheiro. Escolha a regra de arredondamento, escreva-a no código e garanta que as partes somem o total: o centavo que sobra vai para alguém, de propósito.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="id-h">
+  <span class="eyebrow">Saída real do PaymentsDemo · Cenários 3 e 4</span>
+  <h2 id="id-h">O timeout depois da cobrança</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>10.000 pagamentos, 5% das respostas se perdem, 2% recusados, até 3 tentativas</th><th>Cobranças</th><th>Pedidos cobrados 2×+</th><th>Cobrado a mais</th><th>Status errado</th><th>Chamadas ao provedor</th></tr></thead>
+      <tbody>
+        <tr><td>Timeout = falha</td><td>9.791</td><td>0</td><td>R$ 0,00</td><td><span class="pill bad">461</span></td><td>10.000</td></tr>
+        <tr><td>Tenta de novo, sem chave</td><td>10.286</td><td><span class="pill bad">458</span></td><td><span class="pill bad">R$ 123.601,99</span></td><td><span class="pill warn">9</span></td><td>10.500</td></tr>
+        <tr><td>Tenta de novo, com chave</td><td>9.803</td><td><span class="pill ok">0</span></td><td>R$ 0,00</td><td><span class="pill ok">0</span></td><td>10.497</td></tr>
+        <tr class="us"><td>Consulta e só então tenta (com chave)</td><td>9.813</td><td><span class="pill ok">0</span></td><td>R$ 0,00</td><td><span class="pill ok">0</span></td><td>10.496</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>"Status errado" é quando o nosso registro diverge do que o provedor cobrou. Com "timeout = falha", 461 clientes foram cobrados e viram "pagamento recusado". Tentar de novo sem chave cobra 458 pedidos duas vezes ou mais, R$ 123.601,99 a mais; e ainda deixa 9 errados: a 1ª tentativa cobrou, a resposta se perdeu, e a 2ª foi recusada, então o pedido ficou RECUSADO com o cartão cobrado. Com a chave, o provedor devolve a mesma resposta em vez de cobrar de novo.</p>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Provider.java · o lado do provedor</span>
+<pre><span class="k">if</span> (key != <span class="k">null</span> &amp;&amp; byKey.containsKey(key))
+    <span class="hl"><span class="k">return</span> byKey.get(key);   <span class="c">// mesma chave: nada cobrado</span></span>
+Response real = cobrar(cartão, valor);
+<span class="k">if</span> (key != <span class="k">null</span>) byKey.put(key, real);
+<span class="k">return</span> real;   <span class="c">// e esta resposta ainda pode se perder</span></pre>
+      <span class="file-tag">PaymentService.java · timeout com consulta</span>
+<pre><span class="k">case</span> TIMEOUT -&gt; {   <span class="c">// DESCONHECIDO: perguntar antes</span>
+    <span class="hl">var found = provider.find(orderId);</span>
+    <span class="k">if</span> (!found.isEmpty())
+        <span class="k">return</span> aprovar(orderId);
+    <span class="c">// nada cobrado: tenta de novo, mesma chave</span>
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 4 · 1.000 checkouts enviados 2 vezes (duplo clique)</span>
+<pre data-out>  chave gerada no app e reenviada: 1.000 cobranças · 1.000 respostas devolvidas do registro (sem chamar o provedor)
+  id novo a cada envio:           2.000 cobranças (1.000 clientes pagaram duas vezes)</pre>
+      <p class="hint">A chave precisa nascer no cliente, antes do primeiro envio, e ser a mesma em todos os reenvios. Se o servidor gerar uma chave nova a cada requisição, dois cliques são dois pagamentos. A chave precisa de prazo de validade e deve ser recusada se vier com outro valor.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="wh-h">
+  <span class="eyebrow">Saída real do PaymentsDemo · Cenário 5</span>
+  <h2 id="wh-h">Webhooks: duplicados e fora de ordem</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>2.000 pagamentos, 4.827 eventos (15% reentregues, 25% trocados de lugar)</th><th>Estado errado</th><th>Reembolsados 2×</th></tr></thead>
+        <tbody>
+          <tr><td>Último evento vence</td><td><span class="pill bad">596</span></td><td><span class="pill bad">34</span></td></tr>
+          <tr class="us"><td>Dedup por id + estado só avança</td><td><span class="pill ok">0</span></td><td><span class="pill ok">0</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Webhooks.java · Correct</span>
+<pre><span class="k">if</span> (!seen.add(e.eventId())) <span class="k">return</span>;       <span class="c">// já processado</span>
+Type cur = state.get(e.paymentId());
+<span class="hl"><span class="k">if</span> (cur != <span class="k">null</span> &amp;&amp; e.type().ordinal() &lt;= cur.ordinal())</span>
+<span class="hl">    <span class="k">return</span>;                        <span class="c">// volta no tempo</span></span>
+state.put(e.paymentId(), e.type());</pre>
+      <p class="hint">615 duplicatas e 530 eventos atrasados ignorados. Um AUTORIZADO que chega depois do CAPTURADO não pode fazer o pagamento voltar no tempo; um REEMBOLSADO repetido não pode devolver o dinheiro duas vezes. É o mesmo consumidor idempotente de <a href="https://flaviolovatti.github.io/system-design-learning/messaging/14-exactly-once.html">Exactly-once em mensageria (system-design-learning, 14)</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="rc-h">
+  <span class="eyebrow">Saída real do PaymentsDemo · Cenário 6</span>
+  <h2 id="rc-h">Conciliação: o livro contra o extrato</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Divergência</th><th>Casos</th><th>Diferença</th></tr></thead>
+        <tbody>
+          <tr><td>Cobrado, sem registro nosso</td><td><span class="pill bad">9</span></td><td>R$ 1.785,08</td></tr>
+          <tr><td>Valor diferente</td><td><span class="pill warn">3</span></td><td>R$ 147,43</td></tr>
+          <tr><td>Registrado, sem cobrança</td><td><span class="pill warn">2</span></td><td>−R$ 133,35</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Achou tudo</h3><p>10.000 pagamentos com "timeout = falha" e 5 divergências injetadas. Extrato com 9.784 cobranças, livro com 9.777 vendas. Os 9 "cobrados sem registro" são os timeouts tratados como falha: o cliente pagou e não recebeu o pedido. Os 3 valores diferentes e os 2 registros fantasmas foram injetados de propósito, e todos apareceram.</p></div>
+      <div class="note"><h3>A última rede, não a primeira</h3><p>A conciliação acha os erros um dia depois, quando o cliente talvez já tenha reclamado. Idempotência e consulta evitam o erro; a conciliação prova que evitaram e pega o que ninguém previu (taxas mudadas, bugs, fraude).</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="wa-h">
+  <span class="eyebrow">Saída real do PaymentsDemo · Cenário 7</span>
+  <h2 id="wa-h">Carteira: dois saques ao mesmo tempo</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>10.000 pares de saques concorrentes (saldo R$ 50–150, saques R$ 30–100)</th><th>Os dois pagos</th><th>Pago</th><th>Debitado</th><th>Saldos negativos</th><th>Releituras</th></tr></thead>
+      <tbody>
+        <tr><td>Ler, conferir, gravar o saldo</td><td>7.238</td><td>R$ 1.001.079,76</td><td><span class="pill bad">R$ 547.898,50</span></td><td>0</td><td>0</td></tr>
+        <tr><td>Livro-razão sem lock</td><td>7.238</td><td>R$ 1.001.079,76</td><td>R$ 1.001.079,76</td><td><span class="pill bad">4.827</span></td><td>0</td></tr>
+        <tr><td>SELECT … FOR UPDATE</td><td>2.411</td><td>R$ 676.049,20</td><td>R$ 676.049,20</td><td><span class="pill ok">0</span></td><td>0</td></tr>
+        <tr class="us"><td>Versão na linha (otimista)</td><td>2.411</td><td>R$ 676.049,20</td><td>R$ 676.049,20</td><td><span class="pill ok">0</span></td><td>7.238</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Ler o saldo, conferir e gravar em passos separados deixa os dois saques passarem. Gravando o saldo, a segunda gravação apaga a primeira: R$ 453.181,26 saíram sem sair de saldo nenhum (o lost update de <a href="https://flaviolovatti.github.io/system-design-learning/storage/21-mvcc-isolation.html">MVCC e níveis de isolamento (system-design-learning, 21)</a>). Lançando no livro sem lock, os dois débitos entram e 4.827 carteiras ficam negativas. Com lock na linha ou versão otimista, só um dos dois passa quando o saldo não dá para ambos. A conferência e a gravação precisam ser atômicas.</p>
+</section>
+
+<section aria-labelledby="sg-h">
+  <span class="eyebrow">Saída real do PaymentsDemo · Cenário 8</span>
+  <h2 id="sg-h">Saga do pedido: devolver o dinheiro uma vez só</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">1.000 pedidos, a entrega falha em 8%, a compensação roda 2 vezes</span>
+<pre data-out>  81 entregas falharam · 162 execuções da compensação · 81 estornos lançados
+  loja:vendas = R$ 109.200,29 · valor dos pedidos entregues = R$ 109.200,29 · soma de todos os saldos = R$ 0,00</pre>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Compensação idempotente</h3><p>Na <a href="https://flaviolovatti.github.io/system-design-learning/messaging/15-saga.html">Saga (system-design-learning, 15)</a>, a compensação do pagamento é um estorno. Ela pode rodar de novo (crash do orquestrador, retry), então o estorno tem id derivado do pedido, <code>estorno:p17</code>: a segunda execução não devolve o dinheiro outra vez.</p></div>
+      <div class="note"><h3>Por que não 2PC</h3><p>O provedor de pagamento é externo e não participa de um <a href="https://flaviolovatti.github.io/system-design-learning/messaging/20-two-phase-commit.html">Two-phase commit (system-design-learning, 20)</a>. O caminho é a Saga com compensações e a outbox para avisar os outros serviços.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="pc-h">
+  <span class="eyebrow">Peças do caderno</span>
+  <h2 id="pc-h">O que este caso reaproveita</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Peça</th><th>Onde entra no pagamento</th></tr></thead>
+      <tbody>
+        <tr><td>08 · Retry com backoff (<a href="https://flaviolovatti.github.io/system-design-learning/resilience/08-retry-backoff.html">Retry com backoff (system-design-learning, 08)</a>)</td><td>tentativas ao provedor com backoff e jitter, sempre com a mesma chave de idempotência</td></tr>
+        <tr><td>14 · Exactly-once (<a href="https://flaviolovatti.github.io/system-design-learning/messaging/14-exactly-once.html">Exactly-once em mensageria (system-design-learning, 14)</a>)</td><td>outbox para avisar pedidos e e-mail; consumidor de webhooks idempotente</td></tr>
+        <tr><td>15 · Saga (<a href="https://flaviolovatti.github.io/system-design-learning/messaging/15-saga.html">Saga (system-design-learning, 15)</a>)</td><td>pedido que cobra e depois falha: compensação por estorno</td></tr>
+        <tr><td>16 · Event sourcing (<a href="https://flaviolovatti.github.io/system-design-learning/messaging/16-cqrs-event-sourcing.html">CQRS e event sourcing (system-design-learning, 16)</a>)</td><td>o livro-razão é um log de fatos; saldos são projeções</td></tr>
+        <tr><td>20 · Two-phase commit (<a href="https://flaviolovatti.github.io/system-design-learning/messaging/20-two-phase-commit.html">Two-phase commit (system-design-learning, 20)</a>)</td><td>por que não serve com um provedor externo</td></tr>
+        <tr><td>21 · MVCC e isolamento (<a href="https://flaviolovatti.github.io/system-design-learning/storage/21-mvcc-isolation.html">MVCC e níveis de isolamento (system-design-learning, 21)</a>)</td><td>saldo da carteira: lost update e as defesas</td></tr>
+        <tr><td>06 · Circuit breaker (<a href="https://flaviolovatti.github.io/system-design-learning/resilience/06-circuit-breaker.html">Circuit breaker (system-design-learning, 06)</a>)</td><td>provedor fora do ar: falhar rápido ou desviar para outro adquirente</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">Na prática</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Os casos abaixo vêm de artigos de engenharia, documentação de provedores e regras públicas. Detalhes e versões mudam; o desenho por trás é o deste exemplo. A chave de idempotência da Stripe, a biblioteca Orpheus da Airbnb e o outbox estão na <a href="https://flaviolovatti.github.io/system-design-learning/messaging/14-exactly-once.html">Exactly-once em mensageria (system-design-learning, 14)</a>.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Square Books · Uber LedgerStore</span><h3>O livro é imutável e soma zero</h3>
+      <p><b>Problema:</b> saldos guardados como número editável não explicam de onde veio cada centavo, e um bug que grava o valor errado some no meio das atualizações seguintes.</p>
+      <p><b>Escolha:</b> a Square descreveu o Books, um serviço de contabilidade com partidas dobradas em que os lançamentos não são editados; a Uber descreveu o LedgerStore, um armazenamento imutável para os livros da plataforma de pagamentos. É o desenho do cenário 1: 10.000 transações e 1.429 estornos depois, a soma de todos os saldos continua R$ 0,00 e os saldos em cache batem com o diário.</p>
+      <p><b>Trade-off:</b> corrigir vira lançar de novo (estorno e relançamento), o livro só cresce e as consultas de saldo precisam de projeções; em troca, auditoria completa e erro de soma detectado na entrada. Ver também a <a href="https://flaviolovatti.github.io/system-design-learning/messaging/16-cqrs-event-sourcing.html">CQRS e event sourcing (system-design-learning, 16)</a>.</p></div>
+    <div class="case"><span class="who">Stripe · webhooks</span><h3>Assinados, repetidos e sem ordem</h3>
+      <p><b>Problema:</b> o provedor avisa mudanças de estado por HTTP, e a rede, os retries e o paralelismo do lado dele entregam eventos repetidos e fora de ordem.</p>
+      <p><b>Escolha:</b> cada evento vem com o cabeçalho <code>Stripe-Signature</code> (carimbo de tempo e HMAC do corpo); em produção, a Stripe reenvia por até 3 dias o que não recebeu 2xx, e a documentação avisa que a ordem não é garantida. É o cenário 5: 4.827 eventos para 2.000 pagamentos; "o último vence" deixa 596 no estado errado e 34 reembolsados duas vezes, e dedup pelo id mais estado que só avança deixa 0.</p>
+      <p><b>Trade-off:</b> o consumidor precisa guardar ids de eventos e saber quais transições são válidas; quando a dúvida é grande, buscar o objeto atual na API em vez de confiar no evento.</p></div>
+    <div class="case"><span class="who">Cartões · autorização × captura</span><h3>Reservar agora, cobrar quando entregar</h3>
+      <p><b>Problema:</b> cobrar no checkout e devolver quando o pedido falha gera estornos, taxas e reclamação; não cobrar arrisca entregar sem dinheiro.</p>
+      <p><b>Escolha:</b> separar autorização (o emissor reserva o valor) de captura (o valor é cobrado de fato). Na Stripe, isso é <code>capture_method=manual</code>, e um pagamento autorizado e não capturado é cancelado depois de 7 dias por padrão. A saga do cenário 8 fica mais barata: cancelar uma autorização não gera estorno.</p>
+      <p><b>Trade-off:</b> a reserva expira, então pedidos longos precisam de outra estratégia; e a captura vira mais um passo que pode falhar e precisa de chave de idempotência. Ver a <a href="https://flaviolovatti.github.io/system-design-learning/messaging/15-saga.html">Saga (system-design-learning, 15)</a>.</p></div>
+    <div class="case"><span class="who">Pix · Banco Central</span><h3>Um identificador por transação, ponta a ponta</h3>
+      <p><b>Problema:</b> transferências instantâneas, 24 horas por dia, não deixam espaço para "vamos ver amanhã no extrato": um timeout precisa ser resolvido na hora.</p>
+      <p><b>Escolha:</b> cada Pix tem um identificador ponta a ponta (<code>endToEndId</code>) que viaja entre os participantes e serve para consultar o estado e conciliar; a devolução é uma transação nova que referencia a original, como o estorno do cenário 1. Num timeout, consulte pelo identificador antes de reenviar, como a estratégia "consulta e só então retry" do cenário 3 (0 cobranças em dobro).</p>
+      <p><b>Trade-off:</b> a liquidação é imediata e não há janela de captura; o que dá errado vira devolução, com seu próprio fluxo e prazo.</p></div>
+    <div class="case"><span class="who">Adquirentes · arquivos de liquidação</span><h3>Conciliação diária contra o extrato</h3>
+      <p><b>Problema:</b> idempotência, consultas e webhooks cobrem os erros conhecidos; bugs, timeouts mal tratados e taxas que mudaram escapam.</p>
+      <p><b>Escolha:</b> provedores e adquirentes publicam relatórios ou arquivos de liquidação com cada transação, taxa e repasse; o time de pagamentos cruza linha a linha com o livro. No cenário 6, isso acha 9 cobranças sem registro nosso (R$ 1.785,08), 2 registros sem cobrança e 3 valores diferentes.</p>
+      <p><b>Trade-off:</b> acha tudo, mas um dia depois, e cada formato de arquivo é diferente; o processo precisa de dono, de prazo e de um jeito de corrigir com lançamentos, nunca editando o livro.</p></div>
+    <div class="case"><span class="who">PCI DSS · tokenização</span><h3>O cartão não passa pelos seus servidores</h3>
+      <p><b>Problema:</b> guardar ou trafegar o número do cartão coloca o sistema inteiro no escopo de auditoria do PCI DSS, com custo alto e muitos controles.</p>
+      <p><b>Escolha:</b> o app envia o cartão direto ao provedor, por campos hospedados ou redirecionamento, e recebe um token; o serviço de pagamentos guarda só o token. Com o cartão nunca tocando seus servidores, o escopo encolhe para o questionário mais simples (SAQ A, na terminologia do PCI).</p>
+      <p><b>Trade-off:</b> trocar de provedor fica mais difícil, porque os tokens são dele; alguns times usam um cofre de tokens próprio ou de terceiros, que volta a trazer escopo para dentro.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Parâmetros que mudam o comportamento estudado nesta página. Os valores padrão aparecem só onde são estáveis e bem documentados; confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>PostgreSQL</td><td class="param"><code>BIGINT</code> (centavos) · <code>NUMERIC(19,4)</code></td><td>valor exato: inteiro na menor unidade, ou decimal com escala fixa (cenário 2)</td><td>—</td><td><code>REAL</code>/<code>DOUBLE PRECISION</code> perdem centavos; o tipo <code>money</code> depende de <code>lc_monetary</code> e não guarda a moeda</td></tr>
+      <tr><td>Java</td><td class="param"><code>long</code> · <code>BigDecimal</code> + <code>RoundingMode.HALF_EVEN</code></td><td>conta em inteiros; quando precisa de casas, decimal com regra de arredondamento explícita</td><td>—</td><td><code>new BigDecimal(0.1)</code> já traz o erro do double (use a string ou <code>valueOf</code>); <code>equals</code> compara a escala, então 2.0 ≠ 2.00 (use <code>compareTo</code>)</td></tr>
+      <tr><td>ISO 4217</td><td class="param">casas decimais da moeda</td><td>quantas casas tem a menor unidade: JPY 0, BRL 2, KWD 3</td><td>—</td><td>supor 2 casas para tudo; guardar o valor sem a moeda ao lado</td></tr>
+      <tr><td>Stripe</td><td class="param"><code>amount</code> na menor unidade</td><td><code>amount=1999</code> em BRL é R$ 19,99; em moedas sem casas, como JPY, é o valor inteiro</td><td>—</td><td>mandar reais em vez de centavos e cobrar 100× menos (ou mais)</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>UNIQUE (transacao_id)</code> no diário</td><td>relançar a mesma transação é recusado (cenário 1: "repasse:p1" ignorado)</td><td>—</td><td>id gerado a cada tentativa: a unicidade não protege nada</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>CREATE CONSTRAINT TRIGGER … DEFERRABLE INITIALLY DEFERRED</code></td><td>confere no commit que as linhas de cada transação somam zero</td><td>—</td><td><code>CHECK</code> só olha uma linha; a soma por transação precisa de trigger adiado ou de validação no serviço do livro</td></tr>
+      <tr><td>SQL</td><td class="param"><code>UPDATE … SET saldo = saldo - :v WHERE id = :id AND saldo &gt;= :v</code></td><td>confere e debita numa instrução só (cenário 7)</td><td>—</td><td>não olhar as linhas afetadas: 0 linhas é saldo insuficiente, não sucesso</td></tr>
+      <tr><td>SQL</td><td class="param"><code>SELECT … FOR UPDATE</code> · coluna de versão</td><td>trava a linha ou detecta a escrita concorrente (cenário 7: 2.411 pares pagos, 0 negativos)</td><td>—</td><td>travar e chamar o provedor com o lock aberto; ver a <a href="https://flaviolovatti.github.io/system-design-learning/storage/21-mvcc-isolation.html">MVCC e níveis de isolamento (system-design-learning, 21)</a></td></tr>
+      <tr><td>Stripe</td><td class="param"><code>capture_method</code></td><td><code>manual</code> separa autorização de captura</td><td><code>automatic</code></td><td>esquecer de capturar: a autorização é cancelada depois de 7 dias</td></tr>
+      <tr><td>Stripe</td><td class="param"><code>Stripe-Signature</code> · tolerância</td><td>HMAC do corpo com carimbo de tempo; as bibliotecas oficiais recusam eventos mais velhos que a tolerância</td><td>300 s</td><td>verificar sobre o JSON já parseado e reserializado: a assinatura é do corpo cru</td></tr>
+      <tr><td>Stripe</td><td class="param">reentrega de webhooks</td><td>sem resposta 2xx, o evento volta com backoff</td><td>até 3 dias (produção)</td><td>processar tudo antes de responder e estourar o tempo: o evento volta de novo; responda rápido e enfileire (<a href="https://flaviolovatti.github.io/system-design-learning/messaging/13-dead-letter-queue.html">Fila com dead-letter queue (system-design-learning, 13)</a>)</td></tr>
+      <tr><td>Pix</td><td class="param"><code>endToEndId</code></td><td>identifica a transação entre os participantes; base para consulta e conciliação</td><td>—</td><td>conciliar por valor e horário em vez do identificador</td></tr>
+      <tr><td>cliente HTTP</td><td class="param">timeout de conexão × de leitura</td><td>quanto esperar a resposta do provedor antes de marcar DESCONHECIDO</td><td>—</td><td>leitura abaixo do p99 do provedor fabrica DESCONHECIDOS; tratar timeout como recusa (cenário 3: 461 status errados)</td></tr>
+      <tr><td>retry</td><td class="param">mesma chave em toda tentativa</td><td>repetir a chamada sem cobrar de novo (cenário 3: 0 cobranças em dobro)</td><td>—</td><td>chave nova por tentativa: 458 clientes cobrados duas vezes; backoff na <a href="https://flaviolovatti.github.io/system-design-learning/resilience/08-retry-backoff.html">Retry com backoff (system-design-learning, 08)</a></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>DESCONHECIDO tem fila própria</h3><p>Pagamentos sem resposta vão para uma fila de resolução que consulta o provedor até ter certeza. Alerte pela idade do DESCONHECIDO mais velho: no cenário 3, tratar timeout como falha deixa 461 pagamentos com status errado.</p></div>
+    <div class="note"><h3>O livro é a fonte, o saldo é cache</h3><p>Confira continuamente que o diário soma zero e que os saldos em cache batem com ele, como no fim do cenário 1. Divergência ali é bug, e quanto antes aparecer, menos lançamentos de correção.</p></div>
+    <div class="note"><h3>Conciliação com dono e prazo</h3><p>Cada divergência vira um caso com responsável e prazo, e a correção é um lançamento. Meça quantas aparecem por dia e quanto valem; no cenário 6, 9 cobranças sem registro somam R$ 1.785,08 de clientes que pagaram e não receberam.</p></div>
+    <div class="note"><h3>Vários adquirentes</h3><p>Grandes lojas usam mais de um provedor, para custo e disponibilidade. Cada um tem o seu formato de resposta, de webhook e de extrato; normalize tudo num modelo interno antes do livro, e use um circuit breaker para desviar quando um cai (<a href="https://flaviolovatti.github.io/system-design-learning/resilience/06-circuit-breaker.html">Circuit breaker (system-design-learning, 06)</a>).</p></div>
+    <div class="note"><h3>Valor sempre com moeda</h3><p>Nenhum campo de valor sem a moeda ao lado, e as casas decimais vêm da ISO 4217, não de uma constante. Conversão de moeda é uma transação no livro, com taxa registrada.</p></div>
+    <div class="note"><h3>Teste com o provedor falhando</h3><p>Sandbox não basta: simule resposta perdida depois da cobrança, webhook duplicado e fora de ordem, e extrato com divergência, como os cenários 3, 5 e 6. O teste passa quando nenhum cliente é cobrado duas vezes e a conciliação fecha.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <div>
+    <details><summary>Como evitar cobrar o cliente duas vezes?</summary>
+      <p>Chave de idempotência gerada no cliente antes do primeiro envio e reenviada em toda tentativa, guardada no serviço de pagamentos junto com a resposta e repassada ao provedor. No cenário 4, 1.000 checkouts enviados 2 vezes dão 1.000 cobranças com a chave e 2.000 com um id novo a cada envio. A conciliação diária pega o que escapar.</p>
+      <p class="fu"><b>Follow-up:</b> e se a chave chega com outro valor? Recuse: a mesma chave com parâmetros diferentes é erro do cliente, não uma nova cobrança.</p>
+      <p class="pit"><b>Erro comum:</b> gerar a chave no servidor, a cada requisição: o duplo clique chega como duas requisições e ganha duas chaves.</p></details>
+    <details><summary>Por que partidas dobradas?</summary>
+      <p>Cada movimento debita uma conta e credita outra, somando zero. Dinheiro não aparece nem some, o saldo é derivado do histórico e qualquer erro de soma é recusado na entrada (o lançamento de +50,00 / −49,99 do cenário 1). O livro nunca é editado: correções são estornos, o que dá auditoria completa.</p>
+      <p class="fu"><b>Follow-up:</b> como representar a taxa do provedor? Como conta própria de despesa: a venda de R$ 100,00 vira +R$ 96,71 a receber e +R$ 3,29 de taxa contra −R$ 100,00 de vendas.</p>
+      <p class="pit"><b>Erro comum:</b> guardar só uma coluna de saldo e atualizar: não há como explicar, nem conferir, de onde veio o número.</p></details>
+    <details><summary>Por que não usar double para dinheiro?</summary>
+      <p>Porque 0,1 não tem representação exata em binário e os erros se acumulam: no cenário 2, 1 milhão de cobranças de R$ 0,10 somam 100000,0000013329 em double e R$ 100.000,00 em centavos inteiros. Guarde a menor unidade da moeda em inteiros, ou decimal de escala fixa, e defina a regra de arredondamento.</p>
+      <p class="fu"><b>Follow-up:</b> e para calcular uma taxa de 2,90%? Conta em inteiros com arredondamento explícito: 2,90% de R$ 19,99 dá 58 centavos pela regra "meio para cima"; o double dá 0,57971 e deixa a decisão para o acaso.</p>
+      <p class="pit"><b>Erro comum:</b> trocar double por BigDecimal construído a partir de um double: o erro já entrou.</p></details>
+    <details><summary>Qual a diferença entre autorização, captura e estorno?</summary>
+      <p>Autorizar reserva o valor no cartão; capturar cobra de fato; estornar devolve depois da captura. Cancelar uma autorização não captura nada e não gera estorno. No livro, cada passo que move dinheiro é uma transação nova; o estorno é a venda com os sinais trocados, e a original continua lá (cenário 1).</p>
+      <p class="fu"><b>Follow-up:</b> por que separar? Para cobrar só quando o pedido sai: se a entrega falha, cancela a reserva em vez de estornar. A autorização expira (na Stripe, 7 dias por padrão), então serve para pedidos curtos.</p>
+      <p class="pit"><b>Erro comum:</b> apagar ou editar a venda no estorno: o livro perde a história e a conciliação não fecha com o extrato.</p></details>
+  </div>
+  <h3 class="iv-group">Aprofundamento</h3>
+  <div>
+    <details><summary>O que fazer quando o provedor não responde?</summary>
+      <p>Não tratar como recusa. Marcar o pagamento como DESCONHECIDO, consultar o provedor pela referência e, se não houver cobrança, tentar de novo com a mesma chave. No cenário 3, com 5% das respostas perdidas, "timeout = falha" deixa 461 pagamentos com status errado, retry sem chave cobra 458 clientes duas vezes (R$ 123.601,99 a mais) e as estratégias com chave e com consulta ficam em 0.</p>
+      <p class="fu"><b>Follow-up:</b> e se o provedor continuar fora? O pagamento fica pendente e é resolvido pela próxima consulta, pelo webhook ou pela conciliação; o cliente vê "processando", não "recusado".</p>
+      <p class="pit"><b>Erro comum:</b> mostrar "pagamento recusado" num timeout: o cliente paga de novo por outro meio e é cobrado duas vezes.</p></details>
+    <details><summary>Onde guardar a chave de idempotência e por quanto tempo?</summary>
+      <p>No serviço de pagamentos, numa tabela com a chave única, os parâmetros e a resposta, gravada na mesma transação do registro do pagamento. O prazo precisa cobrir a janela de retries do cliente e do provedor; depois disso, a conciliação é a rede de segurança. Detalhes da chave e do outbox estão na <a href="https://flaviolovatti.github.io/system-design-learning/messaging/14-exactly-once.html">Exactly-once em mensageria (system-design-learning, 14)</a>.</p>
+      <p class="fu"><b>Follow-up:</b> e duas requisições com a mesma chave ao mesmo tempo? A segunda espera ou recebe "em andamento"; a unicidade no banco decide quem processa.</p>
+      <p class="pit"><b>Erro comum:</b> gravar a chave só depois de chamar o provedor: uma queda entre os dois passos perde o registro e o retry cobra de novo.</p></details>
+    <details><summary>Como lidar com webhooks?</summary>
+      <p>Supor entrega pelo menos uma vez e fora de ordem. Validar a assinatura sobre o corpo cru, guardar o id do evento para descartar repetidos, aplicar só transições válidas da máquina de estados e responder rápido, deixando o processamento para uma fila. No cenário 5, isso leva de 596 pagamentos no estado errado para 0, ignorando 615 duplicatas e 530 eventos atrasados.</p>
+      <p class="fu"><b>Follow-up:</b> e um "aprovado" que chega depois do "reembolsado"? A máquina de estados recusa voltar no tempo; o evento é registrado e descartado.</p>
+      <p class="pit"><b>Erro comum:</b> aplicar o último evento que chegou: 34 pagamentos reembolsados duas vezes no cenário 5.</p></details>
+    <details><summary>O que é conciliação e por que fazer se já temos idempotência?</summary>
+      <p>Comparar todo dia o livro com o extrato do provedor, transação por transação. Idempotência e consultas evitam os erros conhecidos; a conciliação prova que funcionou e pega o resto. No cenário 6, acha 9 cobranças sem registro (R$ 1.785,08), 2 registros sem cobrança (−R$ 133,35) e 3 valores diferentes (R$ 147,43).</p>
+      <p class="fu"><b>Follow-up:</b> como corrigir o que ela acha? Com lançamentos no livro e, se for o caso, reembolso ou entrega do pedido; nunca editando a transação original.</p>
+      <p class="pit"><b>Erro comum:</b> conciliar só totais do dia: diferenças que se compensam somem, e o cliente que pagou sem receber continua sem receber.</p></details>
+    <details><summary>Como garantir que uma carteira não fique negativa com saques concorrentes?</summary>
+      <p>A conferência do saldo e o débito precisam ser atômicos: <code>SELECT … FOR UPDATE</code>, versão otimista com nova tentativa, ou um <code>UPDATE … WHERE saldo &gt;= valor</code> que confere e grava numa instrução só. No cenário 7, ler, conferir e gravar em passos separados paga os dois saques em 7.238 de 10.000 pares (R$ 453.181,26 sem saldo); com lock ou versão, 2.411 pares, sem nenhum saldo negativo.</p>
+      <p class="fu"><b>Follow-up:</b> lock ou versão? Lock para disputa alta numa mesma carteira; versão quando a disputa é rara (7.238 releituras no cenário 7 são o custo dela sob disputa).</p>
+      <p class="pit"><b>Erro comum:</b> achar que o livro-razão sozinho resolve: sem lock, ele registra os dois saques corretamente e deixa 4.827 carteiras negativas.</p></details>
+    <details><summary>Como dividir R$ 100,00 em três parcelas?</summary>
+      <p>Calcule em centavos e distribua o resto: 10.000 / 3 dá 3.333 e sobra 1, que vai para uma das parcelas. No cenário 2, o ingênuo dá 3 × R$ 33,33 = R$ 99,99 e some 1 centavo; o método dos maiores restos dá R$ 33,34 + R$ 33,33 + R$ 33,33 = R$ 100,00.</p>
+      <p class="fu"><b>Follow-up:</b> e dividir uma taxa entre vários vendedores? A mesma regra: as partes somam o total, e a regra de quem leva o centavo é explícita e repetível.</p>
+      <p class="pit"><b>Erro comum:</b> arredondar cada parte isoladamente e confiar que a soma fecha.</p></details>
+  </div>
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <div>
+    <details><summary>A cobrança deu certo, mas a entrega falhou. E agora?</summary>
+      <p>Compensar com estorno (ou cancelar a autorização, se a captura ainda não aconteceu), com id derivado do pedido para que rodar a compensação de novo não devolva duas vezes. No cenário 8, 81 entregas falham, a compensação roda 162 vezes e são lançados 81 estornos; vendas fecham com o valor dos pedidos entregues. Padrão completo na <a href="https://flaviolovatti.github.io/system-design-learning/messaging/15-saga.html">Saga (system-design-learning, 15)</a>.</p>
+      <p class="fu"><b>Follow-up:</b> por que não um 2PC com o provedor? Porque ele não participa do seu protocolo; ver a <a href="https://flaviolovatti.github.io/system-design-learning/messaging/20-two-phase-commit.html">Two-phase commit (system-design-learning, 20)</a>.</p>
+      <p class="pit"><b>Erro comum:</b> gerar um id novo a cada execução da compensação: cada retry devolve o dinheiro de novo.</p></details>
+    <details><summary>O provedor ficou fora por 20 minutos. O que acontece?</summary>
+      <p>Novas tentativas falham rápido pelo circuit breaker e, se houver, vão para outro adquirente; pagamentos em andamento ficam DESCONHECIDO e são resolvidos por consulta quando ele volta. Depois, a conciliação confere o período inteiro.</p>
+      <p class="fu"><b>Follow-up:</b> e os retries quando ele voltar? Com backoff e jitter, e sempre com a mesma chave, para não derrubar o provedor de novo nem cobrar duas vezes (<a href="https://flaviolovatti.github.io/system-design-learning/resilience/08-retry-backoff.html">Retry com backoff (system-design-learning, 08)</a>).</p>
+      <p class="pit"><b>Erro comum:</b> trocar de adquirente no meio de um pagamento DESCONHECIDO: o primeiro pode ter cobrado.</p></details>
+    <details><summary>Um cliente diz que foi cobrado e não recebeu o pedido. Como investigar?</summary>
+      <p>Procure o pagamento pela referência: estado no seu sistema, chamadas ao provedor com resposta, webhooks recebidos e a linha no extrato. O caso típico é o "cobrado no provedor, sem registro nosso" do cenário 6: um timeout tratado como falha. A correção é um lançamento e a entrega ou o reembolso.</p>
+      <p class="fu"><b>Follow-up:</b> como evitar que aconteça? Estado DESCONHECIDO com consulta, em vez de "timeout = falha"; no cenário 3, isso zera os status errados.</p>
+      <p class="pit"><b>Erro comum:</b> procurar só no seu banco: se o registro não existe, a prova está no provedor.</p></details>
+    <details><summary>Como testar um sistema de pagamentos?</summary>
+      <p>Com um provedor simulado que perde respostas depois de cobrar, recusa, duplica e embaralha webhooks e gera extrato com divergências, como os cenários do demo. As propriedades são fixas: ninguém é cobrado duas vezes, o livro soma zero, os saldos batem com o diário e a conciliação fecha.</p>
+      <p class="fu"><b>Follow-up:</b> e em produção? Conciliação diária e alertas de DESCONHECIDO antigo são o teste contínuo.</p>
+      <p class="pit"><b>Erro comum:</b> testar só o caminho feliz na sandbox do provedor, onde nada se perde.</p></details>
+  </div>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Para rodar</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: provedor simulado em memória, sementes fixas e valores em centavos. Taxa de 3,29% na venda do cenário 1; 10.000 pagamentos com 5% das respostas perdidas, 2% recusados e até 3 tentativas no cenário 3; 1.000 checkouts enviados duas vezes no cenário 4; 2.000 pagamentos com 15% de eventos duplicados e 25% fora de ordem no cenário 5; divergências injetadas no extrato do cenário 6; 10.000 pares de saques com saldo de R$ 50 a 150 e saques de R$ 30 a 100 no cenário 7; entrega falhando em 8% dos 1.000 pedidos do cenário 8. A saída do demo é a mesma em toda execução.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/pagamentos/payments/PaymentsDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=08</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (c) => (c < 0 ? "−" : "") + "R$ " + (Math.abs(c) / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const PRICE = 12000, MAX = 3;
+  let orderSeq, chargeSeq, charges, byKey, payments, byClientKey, journal, balances, trace, recon, double;
+
+  function reset() {
+    orderSeq = 0; chargeSeq = 0; charges = []; byKey = {}; payments = []; byClientKey = {}; journal = []; balances = {}; trace = []; recon = null; double = false;
+    $("dbl").setAttribute("aria-pressed", "false");
+    say("idle", 'Pague com "tenta de novo, sem chave" e "a 1ª resposta se perde", e veja o que o provedor cobrou.');
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+  const log = (s, cls = "") => trace.push({ s, cls });
+
+  // ---------- livro-razão: soma zero, só cresce ----------
+  function post(id, desc, postings) {
+    if (postings.reduce((a, p) => a + p[1], 0) !== 0) throw new Error("não fecha");
+    if (journal.some(t => t.id === id)) return false;
+    journal.push({ id, desc, postings });
+    postings.forEach(([acc, c]) => balances[acc] = (balances[acc] || 0) + c);
+    return true;
+  }
+
+  // ---------- provedor ----------
+  function providerCharge(key, ref, cents, plan, attempt) {
+    if (key && byKey[key]) {
+      const stored = byKey[key];
+      const lost = plan === "lostall";
+      log(`provedor: chave ${key} já vista → devolve a resposta guardada (${stored.outcome}), sem cobrar`, "ok");
+      return lost ? { outcome: "TIMEOUT" } : stored;
+    }
+    let real;
+    if (plan === "decline" || (plan === "decline2" && attempt === 2)) { real = { outcome: "RECUSADO" }; log(`provedor: cartão recusado${key ? "" : " (nova tentativa, sem chave)"}`); }
+    else { const c = { id: "ch_" + (++chargeSeq), ref, cents }; charges.push(c); real = { outcome: "APROVADO", chargeId: c.id }; log(`provedor: COBROU ${fmt(cents)} (${c.id})`, "ok"); }
+    if (key) byKey[key] = real;
+    const lost = plan === "lostall" || ((plan === "lost1" || plan === "decline2") && attempt === 1);
+    if (lost) { log("… a resposta se perdeu no caminho (timeout)", "lost"); return { outcome: "TIMEOUT" }; }
+    return real;
+  }
+
+  // ---------- serviço de pagamentos (mesma lógica do PaymentService.java) ----------
+  function execute(order, strat, plan) {
+    const key = strat === "key" || strat === "query" ? "idem-" + order : null;
+    for (let attempt = 1; attempt <= MAX; attempt++) {
+      log(`serviço → provedor: cobrar ${order}, tentativa ${attempt}${key ? " (chave " + key + ")" : " (sem chave)"}`);
+      const r = providerCharge(key, order, PRICE, plan, attempt);
+      if (r.outcome === "APROVADO") { book(order); return { state: "APROVADO", attempts: attempt }; }
+      if (r.outcome === "RECUSADO") return { state: "RECUSADO", attempts: attempt };
+      if (strat === "fail") { log("serviço: timeout tratado como falha → RECUSADO", "lost"); return { state: "RECUSADO", attempts: attempt }; }
+      if (strat === "query") {
+        const found = charges.filter(c => c.ref === order);
+        log(`serviço: DESCONHECIDO → consulta o provedor pela referência ${order}: ${found.length ? "cobrança " + found[0].id + " encontrada" : "nenhuma cobrança"}`, found.length ? "ok" : "");
+        if (found.length) { book(order); return { state: "APROVADO", attempts: attempt }; }
+      }
+    }
+    log("serviço: desistiu sem saber → DESCONHECIDO (fica para a conciliação)", "lost");
+    return { state: "DESCONHECIDO", attempts: MAX };
+  }
+  function book(order) {
+    post("venda:" + order, "venda " + order, [["provedor:a-receber", PRICE], ["loja:vendas", -PRICE]]);
+    log(`livro: venda:${order} → provedor:a-receber +${fmt(PRICE)} · loja:vendas −${fmt(PRICE)}`, "ok");
+  }
+  function pay(clientKey, order, strat, plan) {
+    if (byClientKey[clientKey]) { log(`serviço: chave do checkout ${clientKey} já vista → devolve o pagamento ${byClientKey[clientKey].order} (${byClientKey[clientKey].state}), sem chamar o provedor`, "ok"); return byClientKey[clientKey]; }
+    const res = execute(order, strat, plan), p = { order, clientKey, state: res.state, attempts: res.attempts };
+    byClientKey[clientKey] = p; payments.push(p);
+    return p;
+  }
+
+  function onPay() {
+    trace = []; recon = null;
+    const strat = $("strat").value, plan = $("fault").value, order = "p" + (++orderSeq);
+    const before = charges.length;
+    const clientKey = "chk-" + order;
+    log(`app: checkout ${order} com chave ${clientKey}`);
+    const p = pay(clientKey, order, strat, plan);
+    if (double) {
+      log("app: o cliente clicou de novo (mesma chave do checkout)", "muted");
+      pay(clientKey, order, strat, "none");
+    }
+    $("lastId").textContent = order;
+    const n = charges.length - before, charged = n > 0, booked = journal.some(t => t.id === "venda:" + order);
+    if (n > 1) say("bad", `<b>${order}</b> foi cobrado <b>${n} vezes</b> no provedor (${fmt(n * PRICE)}). Tentar de novo sem chave transforma um timeout em cobrança dupla.`);
+    else if (charged && !booked) say("bad", `<b>${order}</b>: o provedor cobrou ${fmt(PRICE)}, mas o nosso serviço diz <b>${p.state}</b>. O cliente pagou e não vai receber o pedido. Rode a conciliação.`);
+    else if (p.state === "DESCONHECIDO") say("warn", `<b>${order}</b> ficou DESCONHECIDO: nenhuma resposta chegou.`);
+    else if (p.state === "APROVADO") say("ok", `<b>${order}</b> aprovado em ${p.attempts} tentativa${p.attempts > 1 ? "s" : ""}, com uma cobrança só.${double ? " O segundo clique devolveu o mesmo pagamento." : ""}`);
+    else say("idle", `<b>${order}</b> recusado pelo provedor, sem cobrança.`);
+    render();
+  }
+
+  function onRefund() {
+    const p = [...payments].reverse().find(x => x.state === "APROVADO");
+    trace = [];
+    if (!p) { say("idle", "Não há pagamento aprovado para estornar."); render(); return; }
+    const orig = journal.find(t => t.id === "venda:" + p.order);
+    for (let run = 1; run <= 2; run++) {
+      const ok = post("estorno:" + p.order, "estorno " + p.order, orig.postings.map(([a, c]) => [a, -c]));
+      log(`estorno de ${p.order}, execução ${run}: ${ok ? "lançado (transação nova, sinais trocados)" : "ignorado: estorno:" + p.order + " já existe"}`, ok ? "ok" : "muted");
+    }
+    charges.push({ id: "re_" + (++chargeSeq), ref: p.order, cents: -PRICE });   // o provedor devolve ao cartão
+    log(`provedor: reembolso de ${fmt(PRICE)} no cartão (pedido ${p.order})`, "ok");
+    p.state = "ESTORNADO";
+    $("lastId").textContent = p.order;
+    say("ok", `Estorno de <b>${p.order}</b> lançado uma vez, mesmo rodando duas: o id <code>estorno:${p.order}</code> protege a repetição. A venda original continua no livro.`);
+    render();
+  }
+
+  function onRecon() {
+    const ours = {}, theirs = {};
+    journal.forEach(t => t.postings.forEach(([a, c]) => { if (a === "provedor:a-receber") { const r = t.id.split(":")[1]; ours[r] = (ours[r] || 0) + c; } }));
+    charges.forEach(c => theirs[c.ref] = (theirs[c.ref] || 0) + c.cents);
+    recon = [];
+    for (const r of new Set([...Object.keys(ours), ...Object.keys(theirs)])) {
+      const o = ours[r] || 0, t = theirs[r] || 0;
+      if (o !== t) recon.push({ r, o, t });
+    }
+    trace = recon.length ? recon.map(d => ({ s: `conciliação: ${d.r} · nosso livro ${fmt(d.o)} · provedor ${fmt(d.t)} → ${d.o === 0 ? "cobrado sem registro" : d.t > d.o ? "cobrado a mais" : "registrado sem cobrança"}`, cls: "lost" }))
+      : [{ s: "conciliação: livro e extrato batem, pedido por pedido", cls: "ok" }];
+    $("lastId").textContent = "conciliação";
+    say(recon.length ? "warn" : "ok", recon.length ? `A conciliação achou <b>${recon.length} divergência${recon.length > 1 ? "s" : ""}</b>. Cada uma vira um caso: devolver a cobrança dupla, liberar o pedido pago, investigar.` : "Livro e extrato batem, pedido por pedido.");
+    render();
+  }
+
+  function render() {
+    $("trace").innerHTML = trace.length ? trace.map(e => `<li class="${e.cls}">${e.s}</li>`).join("") : '<li class="muted">nada ainda</li>';
+    const per = {};
+    charges.filter(c => c.cents > 0).forEach(c => per[c.ref] = (per[c.ref] || 0) + 1);
+    $("charges").innerHTML = charges.length ? charges.map(c => `<li class="${c.cents > 0 && per[c.ref] > 1 ? "dup" : ""}">${c.id} · pedido ${c.ref} · ${fmt(c.cents)}${c.cents > 0 && per[c.ref] > 1 ? " · cobrança repetida" : c.cents < 0 ? " · reembolso" : ""}</li>`).join("") : '<li class="muted">nenhuma cobrança</li>';
+    $("payments").innerHTML = payments.length ? payments.map(p => `<li>${p.order} · <span class="st ${p.state}">${p.state}</span> · ${p.attempts} tentativa${p.attempts > 1 ? "s" : ""} · chave ${p.clientKey}</li>`).join("") : '<li class="muted">nenhum pagamento</li>';
+    $("journal").innerHTML = journal.length ? journal.map(t => `<li>${t.id}: ${t.postings.map(([a, c]) => `${a} ${c > 0 ? "+" : ""}${fmt(c)}`).join(" · ")}</li>`).join("") : '<li class="muted">vazio</li>';
+    const accs = Object.keys(balances).sort();
+    const total = accs.reduce((a, k) => a + balances[k], 0);
+    $("balances").innerHTML = accs.map(k => `<span>${k}</span><b>${fmt(balances[k])}</b>`).join("") + `<span class="sum">soma de todos os saldos</span><b class="sum">${fmt(total)}</b>`;
+    const chargedTotal = charges.reduce((a, c) => a + c.cents, 0), dupOrders = Object.values(per).filter(n => n > 1).length;
+    $("sC").textContent = fmt(chargedTotal);
+    $("sD").textContent = dupOrders; $("sD").className = "n" + (dupOrders ? " bad" : "");
+    $("sL").textContent = fmt(balances["provedor:a-receber"] || 0);
+    $("sR").textContent = recon == null ? "—" : recon.length; $("sR").className = "n" + (recon && recon.length ? " bad" : "");
+  }
+
+  $("pay").addEventListener("click", onPay);
+  $("dbl").addEventListener("click", (e) => { double = !double; e.currentTarget.setAttribute("aria-pressed", String(double)); });
+  $("refund").addEventListener("click", onRefund);
+  $("recon").addEventListener("click", onRecon);
+  $("reset").addEventListener("click", reset);
+  reset();
+  // para testes por script: mesmo caminho dos botões
+  window.paymentsSim = { pay(strat, fault) { $("strat").value = strat; $("fault").value = fault; onPay(); }, refund: onRefund, recon: onRecon, reset, state: () => ({ charges: charges.length, payments: payments.map(p => p.state), journal: journal.length, total: Object.values(balances).reduce((a, b) => a + b, 0), recon: recon && recon.length }) };
+})();
+</script>
