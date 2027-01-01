@@ -233,7 +233,7 @@
     <tr><td><a href="../nivel-1/02-idempotency.html">Idempotência e resultado desconhecido (02)</a></td><td>O 12 evita a execução em dobro na origem e deixa o desconhecido pendente. A conciliação é quem fecha o desconhecido e quem pega a execução em dobro que escapou.</td></tr>
     <tr><td><a href="04-return-files.html">Ingestão de arquivos de retorno (04)</a></td><td>O extrato chega como arquivo, e o pipeline do 14 garante que cada linha entra uma vez. A conciliação começa onde ele termina, com as linhas já lidas.</td></tr>
     <tr><td><a href="../nivel-1/01-state-machine.html">Máquina de estados (01)</a></td><td>Pendente, efetivada e estornada são estados do livro, não do status que o banco informa. Um status "liquidada" por webhook não substitui a linha do extrato.</td></tr>
-    <tr><td>Saga e compensação (<a href="https://flaviolovatti.github.io/design-pattern-learning/behavioral/04-command.html">Command (design-pattern-learning, 04)</a> e <a href="https://flaviolovatti.github.io/system-design-learning/messaging/15-saga.html">Saga (system-design-learning, 15)</a>)</td><td>O estorno de uma pendente que nunca liquidou é uma compensação: desfaz a reserva sem fingir que a transferência não foi tentada.</td></tr>
+    <tr><td>Saga e compensação (<a href="https://flaviolovatti.github.io/padroes-gof/nivel-3/15-command.html">Command (padroes-gof, 15)</a> e <a href="https://flaviolovatti.github.io/mensageria-e-integracao/nivel-4/13-saga.html">Saga (mensageria-e-integracao, 13)</a>)</td><td>O estorno de uma pendente que nunca liquidou é uma compensação: desfaz a reserva sem fingir que a transferência não foi tentada.</td></tr>
   </tbody></table></div>
 </section>
 

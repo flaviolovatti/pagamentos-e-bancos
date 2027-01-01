@@ -247,7 +247,7 @@ svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.6; stroke-dashar
     }
     <span class="k">return</span> <span class="k">new</span> Recebimento(Evento.descrever(evento), efeito);
 }</code></pre></div></div>
-  <p class="hint">Os bancos vêm do simulador compartilhado da trilha (<code>connectivity/simulator</code>). Ele usa um relógio próprio e uma semente, e por isso a mesma execução gera sempre as mesmas mensagens, na mesma ordem. Os próximos exemplos acrescentam falhas a ele, e o <a href="https://flaviolovatti.github.io/software-architecture-learning/testing/18-deterministic-simulation.html">Deterministic simulation testing (software-architecture-learning, 18)</a> usa essa reprodutibilidade para testar.</p>
+  <p class="hint">Os bancos vêm do simulador compartilhado da trilha (<code>connectivity/simulator</code>). Ele usa um relógio próprio e uma semente, e por isso a mesma execução gera sempre as mesmas mensagens, na mesma ordem. Os próximos exemplos acrescentam falhas a ele, e o <a href="https://flaviolovatti.github.io/testes/nivel-3/08-deterministic-simulation.html">Deterministic simulation testing (testes, 08)</a> usa essa reprodutibilidade para testar.</p>
 </section>
 
 <section aria-labelledby="nu-h">
@@ -260,11 +260,11 @@ svg .edge-bad { fill: none; stroke: var(--bad); stroke-width: 1.6; stroke-dashar
   <span class="eyebrow">Vizinhos</span>
   <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
-    <tr><td>DDD estratégico: contextos e <a href="https://flaviolovatti.github.io/software-architecture-learning/architecture/03-bounded-contexts.html">DDD estratégico: contextos e ACL (software-architecture-learning, 03)</a></td><td>A mesma camada anticorrupção, aplicada a cada banco: o vocabulário externo termina na fronteira, e um código desconhecido falha ali.</td></tr>
-    <tr><td>DDD tático: agregados (<a href="https://flaviolovatti.github.io/software-architecture-learning/architecture/02-aggregate.html">DDD tático: fronteira do agregado (software-architecture-learning, 02)</a>)</td><td><code>Transferencia</code> é um agregado: só ela decide se uma transição vale, e ninguém altera o estado por fora.</td></tr>
-    <tr><td><a href="https://flaviolovatti.github.io/design-pattern-learning/behavioral/05-state.html">State (design-pattern-learning, 05)</a></td><td>Lá, cada estado é um objeto com o seu comportamento. Aqui, os estados têm pouco comportamento e muitas transições, então uma tabela num enum é mais clara do que uma classe por estado.</td></tr>
+    <tr><td>DDD estratégico: contextos e <a href="https://flaviolovatti.github.io/modelagem-de-dominio/nivel-3/08-bounded-contexts.html">DDD estratégico: contextos e ACL (modelagem-de-dominio, 08)</a></td><td>A mesma camada anticorrupção, aplicada a cada banco: o vocabulário externo termina na fronteira, e um código desconhecido falha ali.</td></tr>
+    <tr><td>DDD tático: agregados (<a href="https://flaviolovatti.github.io/modelagem-de-dominio/nivel-1/03-aggregate-boundary.html">DDD tático: fronteira do agregado (modelagem-de-dominio, 03)</a>)</td><td><code>Transferencia</code> é um agregado: só ela decide se uma transição vale, e ninguém altera o estado por fora.</td></tr>
+    <tr><td><a href="https://flaviolovatti.github.io/padroes-gof/nivel-3/14-state.html">State (padroes-gof, 14)</a></td><td>Lá, cada estado é um objeto com o seu comportamento. Aqui, os estados têm pouco comportamento e muitas transições, então uma tabela num enum é mais clara do que uma classe por estado.</td></tr>
     <tr><td><a href="../nivel-3/08-payment-system.html">Sistema de pagamentos (08)</a></td><td>A visão de ponta a ponta: estado <code>DESCONHECIDO</code>, webhooks que só andam para frente e conciliação. Este exemplo aprofunda a tradução por banco e as três respostas da máquina.</td></tr>
-    <tr><td>Property-based <a href="https://flaviolovatti.github.io/software-architecture-learning/testing/08-property-based.html">Property-based testing (software-architecture-learning, 08)</a></td><td>A regra "nenhuma ordem de chegada faz o estado voltar" é uma propriedade: gere sequências aleatórias de mensagens e confira o estado final.</td></tr>
+    <tr><td>Property-based <a href="https://flaviolovatti.github.io/testes/nivel-1/02-property-based.html">Property-based testing (testes, 02)</a></td><td>A regra "nenhuma ordem de chegada faz o estado voltar" é uma propriedade: gere sequências aleatórias de mensagens e confira o estado final.</td></tr>
     <tr><td><a href="02-idempotency.html">Idempotência e resultado desconhecido (02)</a></td><td>O próximo da trilha: acrescenta o estado em que não se sabe se o banco executou, e como sair dele.</td></tr>
   </tbody></table></div>
 </section>

@@ -130,7 +130,7 @@
   <path d="M695 168 V104" class="edge" marker-end="url(#ar)"/>
   <text x="370" y="285" text-anchor="middle" class="t-small">O cliente que revoga no banco só aparece no próximo 403. O que revoga aqui vale na hora, e o banco é avisado depois.</text>
 </svg>
-</div><figcaption>O agregado é o único lugar com as regras. A ACL é o único caminho até o banco, e traduz os motivos do padrão (revogado pelo cliente, data máxima atingida) para os estados do agregado. É o <a href="https://flaviolovatti.github.io/software-architecture-learning/architecture/02-aggregate.html">DDD tático: fronteira do agregado (software-architecture-learning, 02)</a> (agregados) aplicado a uma regra que o cliente e o banco também podem mudar.</figcaption></figure>
+</div><figcaption>O agregado é o único lugar com as regras. A ACL é o único caminho até o banco, e traduz os motivos do padrão (revogado pelo cliente, data máxima atingida) para os estados do agregado. É o <a href="https://flaviolovatti.github.io/modelagem-de-dominio/nivel-1/03-aggregate-boundary.html">DDD tático: fronteira do agregado (modelagem-de-dominio, 03)</a> (agregados) aplicado a uma regra que o cliente e o banco também podem mudar.</figcaption></figure>
 </section>
 
 <section aria-labelledby="af-h">
@@ -246,12 +246,12 @@
   <span class="eyebrow">Vizinhos</span>
   <h2 id="nb-h">Perguntas parecidas, respostas diferentes</h2>
   <div class="table-wrap"><table class="t"><thead><tr><th>Vizinho</th><th>Como se relaciona</th></tr></thead><tbody>
-    <tr><td>DDD tático: agregados (<a href="https://flaviolovatti.github.io/software-architecture-learning/architecture/02-aggregate.html">DDD tático: fronteira do agregado (software-architecture-learning, 02)</a>)</td><td>Lá, a capacidade de um evento é protegida por um agregado que ninguém contorna. Aqui, o mesmo papel para o consentimento, com uma diferença: o estado também muda do lado de fora, no banco.</td></tr>
-    <tr><td><a href="https://flaviolovatti.github.io/software-architecture-learning/architecture/03-bounded-contexts.html">DDD estratégico: contextos e ACL (software-architecture-learning, 03)</a></td><td>O acesso aos dados é a ACL entre o modelo da plataforma e o do padrão: os motivos em inglês do Open Finance viram estados do agregado.</td></tr>
+    <tr><td>DDD tático: agregados (<a href="https://flaviolovatti.github.io/modelagem-de-dominio/nivel-1/03-aggregate-boundary.html">DDD tático: fronteira do agregado (modelagem-de-dominio, 03)</a>)</td><td>Lá, a capacidade de um evento é protegida por um agregado que ninguém contorna. Aqui, o mesmo papel para o consentimento, com uma diferença: o estado também muda do lado de fora, no banco.</td></tr>
+    <tr><td><a href="https://flaviolovatti.github.io/modelagem-de-dominio/nivel-3/08-bounded-contexts.html">DDD estratégico: contextos e ACL (modelagem-de-dominio, 08)</a></td><td>O acesso aos dados é a ACL entre o modelo da plataforma e o do padrão: os motivos em inglês do Open Finance viram estados do agregado.</td></tr>
     <tr><td><a href="../nivel-1/01-state-machine.html">Máquina de estados (01)</a></td><td>Estados terminais e transições que só andam para frente. Um 403 atrasado de um consentimento já revogado não muda nada.</td></tr>
     <tr><td><a href="../nivel-1/03-webhooks.html">Webhooks e fila de entregas (03)</a></td><td>Avisar o banco da revogação é uma entrega para fora, com repetição até a confirmação, sem segurar o efeito local.</td></tr>
-    <tr><td><a href="https://flaviolovatti.github.io/system-design-learning/resilience/08-retry-backoff.html">Retry com backoff (system-design-learning, 08)</a></td><td>Repetir só o que é transitório. Um 403 com motivo de encerramento não é transitório, e repeti-lo é ruído e, aqui, uma tentativa de acesso indevido.</td></tr>
-  <tr><td><a href="https://flaviolovatti.github.io/security-learning/identidade/01-oauth-pkce.html">OAuth 2.1 com PKCE (security-learning, 01)</a></td><td>O fluxo de autorização por baixo do consentimento: o código de uso único e o PKCE impedem que um código interceptado vire token. Aqui fica o que o consentimento permite e por quanto tempo.</td></tr></tbody></table></div>
+    <tr><td><a href="https://flaviolovatti.github.io/resiliencia/nivel-2/05-retry-backoff.html">Retry com backoff (resiliencia, 05)</a></td><td>Repetir só o que é transitório. Um 403 com motivo de encerramento não é transitório, e repeti-lo é ruído e, aqui, uma tentativa de acesso indevido.</td></tr>
+  <tr><td><a href="https://flaviolovatti.github.io/seguranca/nivel-1/01-oauth-pkce.html">OAuth 2.1 com PKCE (seguranca, 01)</a></td><td>O fluxo de autorização por baixo do consentimento: o código de uso único e o PKCE impedem que um código interceptado vire token. Aqui fica o que o consentimento permite e por quanto tempo.</td></tr></tbody></table></div>
 </section>
 
 <section aria-labelledby="mkt-h">
