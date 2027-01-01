@@ -67,6 +67,12 @@ O GitHub Actions (`.github/workflows/check.yml`) roda, a cada push, o `run_all.s
 
 O código de cada exemplo fica em `src/main/java/pagamentos/<pacote>`.
 
+## Notas sobre o caderno
+
+O simulador de bancos fica num pacote compartilhado (`simulador`), e não dentro de um exemplo, porque os exemplos 01 a 07 usam o mesmo. Ele já nasceu determinístico: relógio injetado, falhas (timeout, duplicação, reordenação, arquivo repetido) sorteadas por um `Random` com seed e nenhuma dependência do escalonador de threads. Por isso a [Deterministic simulation testing (testes, 08)](https://flaviolovatti.github.io/testes/nivel-3/08-deterministic-simulation.html) e o [Load testing (testes, 09)](https://flaviolovatti.github.io/testes/nivel-3/09-load-testing.html) o reaproveitam sem refatorar nada.
+
+**mTLS e rotação de certificados** têm casa no [mTLS e zero trust (seguranca, 05)](https://flaviolovatti.github.io/seguranca/nivel-2/05-mtls-zero-trust.html): identidade do workload por SPIFFE ID, certificados de vida curta e permissão por operação. Aqui fica só o lado da integração bancária: a rotação de segredos com os dois válidos durante a troca, no exemplo 03.
+
 ## Origem
 
-Os nove exemplos vieram de dois cadernos, na reorganização por tema: sete do [software-architecture-learning](https://github.com/flaviolovatti/software-architecture-learning) (antes 11, 12, 13, 14, 15, 16 e 17) e dois do [system-design-learning](https://github.com/flaviolovatti/system-design-learning) (antes 41 e 60).
+Os nove exemplos vieram de dois cadernos, na reorganização por tema: sete do software-architecture-learning (antes 11, 12, 13, 14, 15, 16 e 17) e dois do system-design-learning (antes 41 e 60).
